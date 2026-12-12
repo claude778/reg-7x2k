@@ -145,6 +145,7 @@
   .pdf-watermark{position:absolute;inset:0;pointer-events:none;border-radius:8px;overflow:hidden;}
   .pdf-thumb-wrap{width:100%;height:100%;overflow:hidden;position:relative;background:#fff;}
   .pdf-thumb-frame{width:100%;height:100%;border:none;display:block;pointer-events:none;}
+  .pdf-thumb-img{width:100%;height:100%;object-fit:cover;object-position:top center;display:block;background:#fff;}
   .pdf-doc-card{
     width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
     gap:6px;background:linear-gradient(180deg,#fff,var(--paper-dim));padding:8px;
@@ -2005,7 +2006,9 @@ function render(){
     let previewHtml;
     if(c.pdfData){
       const blobUrl = getPdfBlobUrl(c.id, c.pdfData);
-      previewHtml = blobUrl
+      previewHtml = (blobUrl && IS_IOS)
+        ? `<div class="pdf-thumb-wrap"><img class="pdf-thumb-img" data-pdf-id="${c.id}" alt=""><div class="pdf-watermark" style="${watermarkStyleAttr()}"></div></div>`
+        : blobUrl
         ? `<div class="pdf-thumb-wrap"><iframe class="pdf-thumb-frame" src="${blobUrl}#toolbar=0&navpanes=0" tabindex="-1"></iframe><div class="pdf-watermark" style="${watermarkStyleAttr()}"></div></div>`
         : docCardHtml;
     }else{
@@ -2035,6 +2038,7 @@ function render(){
   });
   if(gridOpen) html += `</div>`;
   main.innerHTML = html;
+  if(IS_IOS) fillPdfThumbs();
 }
 
 let detailPdfBaseUrl = null;
@@ -2076,7 +2080,7 @@ async function renderPdfPagesTouch(container, url){
     await loadPdfJs();
     const pdf = await pdfjsLib.getDocument(url).promise;
     container.innerHTML = '';
-    const width = Math.min(container.clientWidth || 800, 900);
+    const width = Math.min(container.clientWidth || 700, 900);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     for(let p=1; p<=pdf.numPages; p++){
       const page = await pdf.getPage(p);
@@ -2085,13 +2089,52 @@ async function renderPdfPagesTouch(container, url){
       const vp = page.getViewport({scale: scale*dpr});
       const canvas = document.createElement('canvas');
       canvas.width = vp.width; canvas.height = vp.height;
-      canvas.style.cssText = `width:${width}px;max-width:100%;height:auto;display:block;margin:0 auto 10px;border:1px solid var(--line);border-radius:6px;background:#fff;`;
+      canvas.style.cssText = `width:100%;height:auto;display:block;margin:0 auto 10px;border:1px solid var(--line);border-radius:6px;background:#fff;`;
       container.appendChild(canvas);
       await page.render({canvasContext: canvas.getContext('2d'), viewport: vp}).promise;
     }
   }catch(e){
     console.error(e);
     container.innerHTML = `<iframe class="pdf-detail-frame" src="${url}"></iframe>`;
+  }
+}
+
+const _thumbCache = new Map();
+let _thumbBusy = false;
+async function fillPdfThumbs(){
+  document.querySelectorAll('img[data-pdf-id]').forEach(img=>{
+    const du = _thumbCache.get(img.dataset.pdfId);
+    if(du) img.src = du;
+  });
+  if(_thumbBusy) return;
+  _thumbBusy = true;
+  try{
+    await loadPdfJs();
+    const pending = Array.from(document.querySelectorAll('img[data-pdf-id]')).filter(i=>!_thumbCache.has(i.dataset.pdfId));
+    for(const img of pending){
+      const id = img.dataset.pdfId;
+      if(_thumbCache.has(id)) continue;
+      const c = circulars.find(x=>x.id===id);
+      if(!c || !c.pdfData) continue;
+      const url = getPdfBlobUrl(id, c.pdfData);
+      if(!url) continue;
+      try{
+        const pdf = await pdfjsLib.getDocument(url).promise;
+        const page = await pdf.getPage(1);
+        const base = page.getViewport({scale:1});
+        const vp = page.getViewport({scale: 500/base.width});
+        const canvas = document.createElement('canvas');
+        canvas.width = vp.width; canvas.height = vp.height;
+        await page.render({canvasContext: canvas.getContext('2d'), viewport: vp}).promise;
+        const du = canvas.toDataURL('image/jpeg', 0.7);
+        _thumbCache.set(id, du);
+        document.querySelectorAll('img[data-pdf-id]').forEach(i=>{ if(i.dataset.pdfId===id) i.src = du; });
+      }catch(e){ console.error(e); document.querySelectorAll('img[data-pdf-id]').forEach(i=>{ if(i.dataset.pdfId===id) i.dataset.failed='1'; }); }
+    }
+  }catch(e){ console.error(e); document.querySelectorAll('img[data-pdf-id]').forEach(i=>{ i.dataset.failed='1'; }); }
+  finally{
+    _thumbBusy = false;
+    if(Array.from(document.querySelectorAll('img[data-pdf-id]')).some(i=>!i.getAttribute('src') && !i.dataset.failed)) fillPdfThumbs();
   }
 }
 
