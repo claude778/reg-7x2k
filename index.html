@@ -957,9 +957,9 @@ async function saveAppState(){
   const payload = JSON.stringify({circulars, employees, adminAccount, nextEmployeeNumber});
   const sizeBytes = new TextEncoder().encode(payload).length;
   const sizeMB = (sizeBytes/1024/1024).toFixed(2);
-  if(sizeBytes > 4.5*1024*1024){
+  if(sizeBytes > 150*1024*1024){
     console.error("حجم البيانات كبير جدًا:", sizeMB, "MB");
-    showToast(`حجم البيانات (${sizeMB} م.ب) اقترب من الحد الأقصى المسموح به (٥ م.ب) بسبب ملفات PDF المرفقة. احذف بعض الملفات الكبيرة.`);
+    showToast(`حجم البيانات (${sizeMB} م.ب) تجاوز الحد المسموح به (١٥٠ م.ب) بسبب ملفات PDF المرفقة. احذف بعض الملفات الكبيرة.`);
     return;
   }
   try{
@@ -1158,6 +1158,7 @@ async function unifiedLogin(){
   if(normalize(name)===normalize(adminAccount.name) && pinHash===adminAccount.pinHash){
     errBox.textContent = "";
     currentSession = {type:'admin'};
+    try{ sessionStorage.setItem('sijil_session', JSON.stringify(currentSession)); }catch(e){}
     onLoginSuccess();
     return;
   }
@@ -1166,6 +1167,7 @@ async function unifiedLogin(){
   if(emp){
     errBox.textContent = "";
     currentSession = {type:'employee', id: emp.id};
+    try{ sessionStorage.setItem('sijil_session', JSON.stringify(currentSession)); }catch(e){}
     onLoginSuccess();
     return;
   }
@@ -1210,6 +1212,7 @@ function logout(){
     performSilentBackup(true);
   }
   currentSession = null;
+  try{ sessionStorage.removeItem('sijil_session'); }catch(e){}
   currentViewerId = "";
   document.getElementById('appRoot').style.display = 'none';
   document.getElementById('loginGate').style.display = '';
@@ -2457,6 +2460,16 @@ async function deleteFromDetail(){
   populateViewAsSelect();
   renderEmployeesList();
   render();
+  try{
+    const saved = JSON.parse(sessionStorage.getItem('sijil_session') || 'null');
+    if(saved && saved.type==='admin'){
+      currentSession = {type:'admin'};
+      onLoginSuccess();
+    }else if(saved && saved.type==='employee' && employees.some(e=>e.id===saved.id && e.active)){
+      currentSession = {type:'employee', id: saved.id};
+      onLoginSuccess();
+    }
+  }catch(e){}
 })();
 
 </script>
